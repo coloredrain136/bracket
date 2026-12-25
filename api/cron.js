@@ -1,6 +1,6 @@
 // api/cron.js
 // The hourly notification check. Supabase (pg_cron, 5-notify-job.sql) calls this every hour at :07
-// with the CRON_SECRET header. Add ?force=1 to ignore quiet hours when testing.
+// with an x-cron-secret header. The secret lives in Supabase Vault (cron_bracket); CRON_SECRET in Vercel is only its sha256. Add ?force=1 to ignore quiet hours when testing.
 //
 // For everyone with notifications on, it looks at their saved tournaments and sends at most one
 // alert per tournament per day, and only between 9am and 8pm Michigan time:
@@ -9,6 +9,7 @@
 //   early     – the price goes up within a day (early-bird ending)
 //   changes   – price, dates or registration changed since you last looked (off by default)
 //   partner   – someone asked to team up with you (any time between 9 and 8)
+import crypto from 'node:crypto';
 import { getTournamentPage } from './_lib/pt.js';
 import { origin } from './_lib/find.js';
 import { sbReady, sbGet, sbInsertNew, sbDelete } from './_lib/sb.js';
@@ -83,8 +84,8 @@ async function pool(items, n, fn){
 
 export default async function handler(req, res){
   res.setHeader('Cache-Control', 'no-store');
-  const secret = String(process.env.CRON_SECRET || '');
-  if(!secret || (req.headers['x-cron-secret'] !== secret && req.query.secret !== secret)) return res.status(401).json({ error: 'Not allowed' });
+  const want = String(process.env.CRON_SECRET || '').trim(), sha = (v) => crypto.createHash('sha256').update(String(v || '')).digest('hex');
+  if(want.length !== 64 || (sha(req.headers['x-cron-secret']) !== want && sha(req.query.secret) !== want)) return res.status(401).json({ error: 'Not allowed' });
   if(!sbReady() || !pushReady()) return res.status(503).json({ error: 'Notifications aren’t set up yet (Supabase or VAPID env vars missing).' });
   const now = Date.now(), et = etParts(new Date(now)), today = et.ymd;
   if((et.hour < 9 || et.hour >= 20) && req.query.force !== '1') return res.status(200).json({ skipped: 'quiet hours', hour: et.hour });
